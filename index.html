@@ -120,7 +120,7 @@
       {id:"deep",title:"Мені шын танисың ба?",desc:"Терең және жеке сұрақтар",emoji:"✨",questions:normalizeQuestions(deep)},
       {id:"blank",title:"Менің ерекше тестім",desc:"Өз сұрақтарыңмен нөлден баста",emoji:"🪄",questions:Array.from({length:10},blankQuestion)}
     ];
-    let view = "home", account = null, currentUser = null, pendingQuiz = null, quiz = null, activeQuiz = null, friendName = "", answers = [], questionIndex = 0, answerPending = false, currentQuizId = "", toastTimer;
+    let view = "home", account = null, currentUser = null, pendingQuiz = null, quiz = null, activeQuiz = null, friendName = "", answers = [], questionIndex = 0, answerPending = false, currentQuizId = "", toastTimer, cloudBoards = {};
     const $ = (selector, root=document) => root.querySelector(selector);
     const app = $("#app");
     const getSaved = () => { try { const data=JSON.parse(localStorage.getItem(STORAGE_KEY)||"[]"); return Array.isArray(data)?data:[]; } catch { return []; } };
@@ -199,10 +199,16 @@
       return item;
     };
     const saveQuizToCloud = async item => {
-      if(!supabase||!currentUser) return;
-      const {error}=await supabase.from("dosquiz_quizzes").upsert({
-        id:item.id,user_id:currentUser.id,quiz:item,updated_at:new Date(item.updatedAt||Date.now()).toISOString()
-      });
+      if(!supabase)return;
+      const payload={
+        id:item.id,
+        user_id:currentUser?.id||null,
+        quiz:item,
+        updated_at:new Date(item.updatedAt||Date.now()).toISOString()
+      };
+      const {error}=currentUser
+        ?await supabase.from("dosquiz_quizzes").upsert(payload)
+        :await supabase.from("dosquiz_quizzes").insert(payload);
       if(error)toast("Бұлтқа сақталмады: Supabase кестесі немесе рұқсаты тексерілмеді.");
     };
     const loadCloudQuizzes = async () => {
@@ -223,7 +229,7 @@
       const {data}=await supabase.from("dosquiz_profiles").select("display_name").eq("id",user.id).maybeSingle();
       if(data?.display_name)name=data.display_name;
       else await supabase.from("dosquiz_profiles").upsert({id:user.id,display_name:name,email:user.email||null});
-      account={name,email:user.email||""};
+      account={name,email:user.email||"",guest:false};
       localStorage.setItem(ACCOUNT_KEY,JSON.stringify(account));
       await loadCloudQuizzes();
       if(view==="auth"){
@@ -242,12 +248,14 @@
     const shell = content => `<main class="mx-auto min-h-screen max-w-7xl px-4 pb-12 sm:px-6 lg:px-8">
       <header class="flex items-center justify-between py-5">
         <button class="flex items-center gap-2.5" data-action="home" aria-label="Басты бетке қайту"><span class="grid h-10 w-10 place-items-center rounded-2xl btn-primary text-xl">✦</span><span class="text-xl font-extrabold tracking-tight">Dos<span class="gradient-text">Quiz</span></span></button>
-        <div class="flex items-center gap-2">${account?`<button data-action="profile" class="grid h-10 w-10 place-items-center rounded-full border border-white/10 bg-white/[.05] text-slate-300 transition hover:border-[rgba(var(--accent-rgb),.5)] hover:bg-white/[.09]" aria-label="Профильді ашу">${icon("user-round",18)}</button><button data-action="signout" class="grid h-10 w-10 place-items-center rounded-full border border-white/10 text-slate-400 transition hover:bg-rose-500/10 hover:text-rose-300" aria-label="Шығу">${icon("log-out",17)}</button>`:`<div class="flex items-center gap-2 rounded-full border border-white/10 bg-white/[.03] px-3 py-2 text-xs text-slate-400"><span class="h-2 w-2 rounded-full" style="background:var(--accent)"></span>Достарға арналған тест</div>`}</div>
+        <div class="flex items-center gap-2">${account&&!account.guest?`<button data-action="profile" class="grid h-10 w-10 place-items-center rounded-full border border-white/10 bg-white/[.05] text-slate-300 transition hover:border-[rgba(var(--accent-rgb),.5)] hover:bg-white/[.09]" aria-label="Профильді ашу">${icon("user-round",18)}</button><button data-action="signout" class="grid h-10 w-10 place-items-center rounded-full border border-white/10 text-slate-400 transition hover:bg-rose-500/10 hover:text-rose-300" aria-label="Шығу">${icon("log-out",17)}</button>`:`<button data-action="auth" class="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[.03] px-3 py-2 text-xs text-slate-300 hover:bg-white/[.07]">${icon("user-round",15)} Кіру / Тіркелу</button>`}</div>
       </header>${content}<footer class="mt-16 border-t border-white/[.07] py-6 text-center text-xs text-slate-600">DosQuiz · Достықты қызықпен тексер 💫</footer></main>`;
     const themePicker = selected => `<div class="flex flex-wrap gap-3">${themes.map(t=>`<button class="group flex items-center gap-2 rounded-full border border-white/10 bg-white/[.03] px-3 py-2 text-xs text-slate-300 hover:bg-white/[.07]" data-action="theme" data-theme="${t.id}" aria-pressed="${selected===t.id}"><span class="theme-dot h-4 w-4 rounded-full ${selected===t.id?"active":""}" style="background:${t.swatch}"></span>${t.name}</button>`).join("")}</div>`;
     const renderAuth = () => {
       view="auth"; setTheme("violet");
       app.innerHTML=shell(`<section class="fade-in mx-auto max-w-lg pt-10"><div class="glass rounded-3xl p-6 sm:p-9"><div class="mb-5 grid h-14 w-14 place-items-center rounded-2xl btn-primary text-2xl">✦</div><p class="text-xs font-semibold uppercase tracking-[.2em] text-slate-500">DosQuiz аккаунты</p><h1 class="mt-2 text-3xl font-extrabold">Қош келдің!</h1><p class="mt-3 text-sm leading-6 text-slate-400">Email/пароль немесе Google арқылы кіріп, тесттеріңді бұлтта сақта.</p>
+      <button data-action="continue-guest" class="mt-5 flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[.06] px-5 py-3 text-sm font-semibold transition hover:bg-white/[.1]">${icon("flask-conical",17)} Тіркелмей жалғастыру</button>
+      <p class="mt-2 text-center text-[11px] leading-5 text-slate-500">Тесттер тек осы құрылғыда сақталады және браузер деректерін тазаласаң өшуі мүмкін.</p>
       <button data-action="google-auth" class="mt-6 flex w-full items-center justify-center gap-3 rounded-xl border border-white/10 bg-white/[.06] px-5 py-3 text-sm font-semibold transition hover:bg-white/[.1]"><span class="text-lg font-black">G</span> Google арқылы кіру</button>
       <div class="my-5 flex items-center gap-3 text-[11px] uppercase tracking-widest text-slate-600"><span class="h-px flex-1 bg-white/[.08]"></span>немесе<span class="h-px flex-1 bg-white/[.08]"></span></div>
       <div class="mb-4 grid grid-cols-2 rounded-xl bg-white/[.04] p-1"><button data-auth-tab="login" class="rounded-lg px-3 py-2 text-xs font-bold text-white bg-white/10">Кіру</button><button data-auth-tab="signup" class="rounded-lg px-3 py-2 text-xs font-bold text-slate-500">Тіркелу</button></div>
@@ -271,14 +279,14 @@
       refreshIcons();
     };
     const renderHome = () => {
-      if(!account){renderAuth();return;}
+      if(!account){account={name:"Дос",guest:true};}
       view="home"; setTheme("violet");
       const saved=getSaved();
       app.innerHTML=shell(`<section class="fade-in mx-auto max-w-4xl pb-12 pt-12 text-center sm:pt-20">
-        <div class="mx-auto mb-6 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[.04] px-3.5 py-2 text-xs font-medium text-slate-300"><span class="text-base">✦</span> Достарың ${escapeHTML(accusative(account.name))} қаншалықты біледі?</div>
+        <div class="mx-auto mb-6 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[.04] px-3.5 py-2 text-xs font-medium text-slate-300"><span class="text-base">✦</span> ${account.guest?"Достарың сені қаншалықты біледі?":`Достарың ${escapeHTML(accusative(account.name))} қаншалықты біледі?`}</div>
         <h1 class="text-4xl font-extrabold leading-tight tracking-tight sm:text-6xl">Достығыңды<br><span class="gradient-text">тестпен тексер!</span></h1>
-        <p class="mx-auto mt-5 max-w-xl text-sm leading-7 text-slate-400 sm:text-base">${escapeHTML(account.name)}, өзің туралы сұрақтар құрастыр, достарыңа сілтеме жібер де — кім сені ең жақсы білетінін анықта.</p>
-        <div class="mt-8 flex flex-col justify-center gap-3 sm:flex-row"><button data-action="templates" class="btn-primary inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3.5 text-sm font-bold">${icon("wand-sparkles",17)} Шаблоннан тест жасау</button><button data-action="demo" class="btn-secondary inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3.5 text-sm font-semibold text-slate-200">${icon("play",17)} Демо тестті өтіп көру</button></div>
+        <p class="mx-auto mt-5 max-w-xl text-sm leading-7 text-slate-400 sm:text-base">${account.guest?"Өзің туралы сұрақтар құрастыр, достарыңа сілтеме жібер де — кім сені ең жақсы білетінін анықта.":`${escapeHTML(account.name)}, өзің туралы сұрақтар құрастыр, достарыңа сілтеме жібер де — кім сені ең жақсы білетінін анықта.`}</p>
+        <div class="mt-8 flex flex-col justify-center gap-3 sm:flex-row"><button data-action="templates" class="btn-primary inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3.5 text-sm font-bold">${icon("wand-sparkles",17)} Өз тестіңді жаса</button><button data-action="demo" class="btn-secondary inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3.5 text-sm font-semibold text-slate-200">${icon("play",17)} Демо тестті өтіп көру</button></div>
         <div class="mt-12 grid gap-3 text-left sm:grid-cols-3">
           ${[["📝","Өзіңе бейімде","Сұрақтарды, жауаптарды және дизайнды қалағаныңша өзгерт."],["🔗","Бір сілтемемен бөліс","Сілтеме арқылы достарыңа жібер де, нәтижелерін көр."],["🏆","Кім жеңетінін көр","Нәтиже, жауаптар және достар рейтингі бір жерде."]].map(x=>`<article class="glass card-hover rounded-2xl p-5"><div class="mb-4 text-2xl">${x[0]}</div><h3 class="font-bold">${x[1]}</h3><p class="mt-2 text-sm leading-6 text-slate-400">${x[2]}</p></article>`).join("")}
         </div>
@@ -355,11 +363,15 @@
         <div class="glass overflow-hidden rounded-3xl"><div class="p-6 text-center sm:p-10"><div class="mx-auto grid h-20 w-20 place-items-center rounded-3xl bg-white/[.06] text-5xl">${escapeHTML(quiz.avatar)}</div><p class="mt-6 text-xs font-semibold uppercase tracking-[.2em] text-slate-500">Тестің дайын!</p><h1 class="mt-2 text-3xl font-extrabold">${escapeHTML(quiz.title)}</h1><p class="mt-3 text-sm text-slate-400">${escapeHTML(quiz.creator)} · ${quiz.questions.length} сұрақ</p>
         <div class="mx-auto mt-8 max-w-xl text-left"><label class="text-xs font-semibold text-slate-400">Досыңа жіберетін сілтеме</label><div class="mt-2 flex gap-2"><input id="share-link" readonly class="field min-w-0 flex-1 rounded-xl px-3 py-3 text-xs" value="${escapeHTML(link)}"><button data-action="copy" data-copy="share-link" class="btn-primary rounded-xl px-4 text-sm font-bold">Көшіру</button></div><label class="mt-5 block text-xs font-semibold text-slate-400">Тест коды · кодты толық көшір</label><div class="mt-2 flex gap-2"><input id="share-code" readonly class="field min-w-0 flex-1 rounded-xl px-3 py-3 text-xs" value="${code}"><button data-action="copy" data-copy="share-code" class="btn-secondary rounded-xl px-4 text-sm font-bold">Көшіру</button></div><p class="mt-2 text-[11px] leading-5 text-slate-500">Кодтың ішінде тест сұрақтары бар. Сілтемені ашқанда тест автоматты жүктеледі.</p></div>
         <div class="mt-7 flex flex-col justify-center gap-3 sm:flex-row"><button data-action="play-owner" class="btn-primary inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-bold">${icon("play",16)} Дос болып тексеріп көру</button><button data-action="edit" class="btn-secondary inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold">${icon("pencil",16)} Тестті өзгерту</button></div></div></div>
-        ${leaderboardMarkup(id,quiz.theme)}</section>`);
+        <div id="leaderboard-container">${leaderboardMarkup(id,quiz.theme)}</div></section>`);
       refreshIcons();
+      loadCloudResults(id).then(()=>{const container=$("#leaderboard-container");if(container)container.innerHTML=leaderboardMarkup(id,quiz.theme);});
     };
     const leaderboardMarkup = (id,theme) => {
-      const board=(getBoards()[id]||[]).slice().sort((a,b)=>b.score-a.score||a.time-b.time);
+      const local=getBoards()[id]||[], cloud=cloudBoards[id]||[];
+      const merged=[...cloud];
+      [...local].forEach(x=>{if(!merged.some(y=>y.name===x.name&&y.score===x.score&&y.time===x.time))merged.push(x);});
+      const board=merged.slice().sort((a,b)=>b.score-a.score||a.time-b.time);
       return `<section class="glass mt-5 rounded-2xl p-5"><div class="mb-4 flex items-center justify-between"><div><p class="text-xs font-semibold uppercase tracking-[.18em] text-slate-500">Жарыс алаңы</p><h2 class="mt-1 text-lg font-bold">Достар рейтингі 🏆</h2></div><span class="rounded-full bg-white/[.06] px-3 py-1.5 text-xs text-slate-400">${board.length} ойыншы</span></div>${board.length?`<div class="space-y-2">${board.slice(0,5).map((x,i)=>`<div class="flex items-center gap-3 rounded-xl bg-white/[.035] px-3 py-2.5"><span class="w-7 text-center font-bold ${i===0?"text-amber-300":"text-slate-500"}">${["🥇","🥈","🥉"][i]||i+1}</span><span class="min-w-0 flex-1 truncate text-sm font-medium">${escapeHTML(x.name)}</span><span class="text-sm font-bold gradient-text">${x.score}%</span></div>`).join("")}</div>`:`<div class="rounded-xl border border-dashed border-white/10 p-5 text-center text-sm text-slate-500">Әзірге нәтиже жоқ. Бірінші болып ойнап көр!</div>`}</section>`;
     };
     const rankFor = (score,name) => score>=90?["Жан дос 👑",`Сен ${accusative(name)} өте жақсы білесің!`]:score>=70?["Жақын дос 🔥","Көп нәрсені есіңде сақтапсың!"]:score>=50?["Жақсы дос 💜","Тағы біраз сыр бөлісетін сияқтымыз!"]:score>=30?["Дос болып жүрміз 🙂","Келесіде бұдан да жақсы болады!"]:["Жаңа таныс 👋","Бірге көбірек уақыт өткізейік!"];
@@ -382,11 +394,13 @@
       boards[id].push({name:friendName,score,correct,total:activeQuiz.questions.length,time:Date.now()});
       boards[id]=boards[id].sort((a,b)=>b.score-a.score||a.time-b.time).slice(0,50);
       localStorage.setItem(BOARD_KEY,JSON.stringify(boards));
+      saveCloudResult(id,friendName,score,correct,activeQuiz.questions.length);
       setTheme(activeQuiz.theme);
       app.innerHTML=shell(`<section class="fade-in mx-auto max-w-3xl pt-8"><div class="glass rounded-3xl p-6 text-center sm:p-10"><div class="mx-auto grid h-20 w-20 place-items-center rounded-3xl bg-white/[.06] text-5xl">${score>=90?"👑":score>=60?"🎉":score>=30?"💜":"🌱"}</div><p class="mt-6 text-xs font-semibold uppercase tracking-[.2em] text-slate-500">Тест аяқталды</p><h1 class="mt-2 text-3xl font-extrabold">${escapeHTML(rank[0])}</h1><p class="mt-2 text-slate-400">${escapeHTML(rank[1])}</p><div class="mx-auto mt-7 grid max-w-sm grid-cols-2 gap-3"><div class="rounded-2xl bg-white/[.045] p-4"><div class="text-3xl font-extrabold gradient-text">${score}%</div><div class="mt-1 text-xs text-slate-500">Нәтижең</div></div><div class="rounded-2xl bg-white/[.045] p-4"><div class="text-3xl font-extrabold">${correct}<span class="text-lg text-slate-500">/${activeQuiz.questions.length}</span></div><div class="mt-1 text-xs text-slate-500">Дұрыс жауап</div></div></div><p class="mt-5 text-sm text-slate-400">${escapeHTML(friendName)}, нәтижең дайын!</p><div class="mt-6 flex flex-col justify-center gap-3 sm:flex-row"><button data-action="play-again" class="btn-primary rounded-xl px-5 py-3 text-sm font-bold">Қайта ойнау</button><button data-action="home" class="btn-secondary rounded-xl px-5 py-3 text-sm font-semibold">DosQuiz басты беті</button></div></div>
-        <section class="glass mt-5 rounded-2xl p-5 sm:p-6"><h2 class="text-lg font-bold">Жауаптарды шолу</h2><div class="scrollbar mt-4 max-h-[34rem] space-y-3 overflow-y-auto pr-1">${activeQuiz.questions.map((q,i)=>`<article class="rounded-xl border ${answers[i]===q.correct?"border-emerald-400/20":"border-rose-400/20"} bg-white/[.025] p-4"><div class="flex items-start gap-3"><span class="mt-0.5 text-lg">${answers[i]===q.correct?"✅":"❌"}</span><div class="min-w-0 flex-1"><p class="text-sm font-semibold">${i+1}. ${escapeHTML(q.text)}</p><p class="mt-2 text-xs text-slate-400">Сенің жауабың: <span class="${answers[i]===q.correct?"text-emerald-300":"text-rose-300"}">${escapeHTML(q.options[answers[i]])}</span></p>${answers[i]!==q.correct?`<p class="mt-1 text-xs text-emerald-300">Дұрыс жауап: ${escapeHTML(q.options[q.correct])}</p>`:""}</div></div></article>`).join("")}</div></section>${leaderboardMarkup(id,activeQuiz.theme)}</section>`);
+        <section class="glass mt-5 rounded-2xl p-5 sm:p-6"><h2 class="text-lg font-bold">Жауаптарды шолу</h2><div class="scrollbar mt-4 max-h-[34rem] space-y-3 overflow-y-auto pr-1">${activeQuiz.questions.map((q,i)=>`<article class="rounded-xl border ${answers[i]===q.correct?"border-emerald-400/20":"border-rose-400/20"} bg-white/[.025] p-4"><div class="flex items-start gap-3"><span class="mt-0.5 text-lg">${answers[i]===q.correct?"✅":"❌"}</span><div class="min-w-0 flex-1"><p class="text-sm font-semibold">${i+1}. ${escapeHTML(q.text)}</p><p class="mt-2 text-xs text-slate-400">Сенің жауабың: <span class="${answers[i]===q.correct?"text-emerald-300":"text-rose-300"}">${escapeHTML(q.options[answers[i]])}</span></p>${answers[i]!==q.correct?`<p class="mt-1 text-xs text-emerald-300">Дұрыс жауап: ${escapeHTML(q.options[q.correct])}</p>`:""}</div></div></article>`).join("")}</div></section><div id="leaderboard-container">${leaderboardMarkup(id,activeQuiz.theme)}</div></section>`);
       if(score>=60&&window.confetti){confetti({particleCount:130,spread:72,origin:{y:.63},colors:["#a78bfa","#e879f9","#34d399","#fbbf24"]});}
       refreshIcons();
+      loadCloudResults(id).then(()=>{const container=$("#leaderboard-container");if(container)container.innerHTML=leaderboardMarkup(id,activeQuiz.theme);});
     };
     const openProfileModal = () => {
       if(!account)return;
@@ -395,9 +409,9 @@
       setTimeout(()=>$("#profile-name")?.focus(),50);
     };
     const openFriendModal = q => {
-      activeQuiz=q; currentQuizId=quizHash(q); friendName="";
+      activeQuiz=q; currentQuizId=/^[a-z0-9]{7}$/i.test(q.id||"")?q.id.toUpperCase():quizHash(q); friendName="";
       $("#modal-root").innerHTML=`<div class="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4 backdrop-blur-sm" data-action="modal-backdrop"><section class="glass fade-in w-full max-w-md rounded-3xl p-6 sm:p-8" role="dialog" aria-modal="true" aria-labelledby="modal-title"><button data-action="close-modal" class="float-right rounded-lg p-2 text-slate-400 hover:bg-white/10" aria-label="Жабу">${icon("x",18)}</button><div class="text-4xl">${escapeHTML(q.avatar)}</div><h2 id="modal-title" class="mt-4 text-2xl font-extrabold">${escapeHTML(q.title)}</h2><p class="mt-2 text-sm text-slate-400">${escapeHTML(q.creator)} сені қаншалықты білетініңді тексергісі келеді!</p><label class="mt-6 block text-xs font-semibold text-slate-400">Атың кім?</label><input id="friend-name" class="field mt-2 w-full rounded-xl px-4 py-3 text-sm" maxlength="35" placeholder="Атыңды жаз..."><p id="name-error" class="mt-2 hidden text-xs text-rose-300">Атыңды енгізіп көрші.</p><button data-action="start-play" class="btn-primary mt-5 w-full rounded-xl px-5 py-3.5 text-sm font-bold">Тестті бастау ${icon("arrow-right",16)}</button></section></div>`;
-      refreshIcons(); setTimeout(()=>$("#friend-name")?.focus(),50);
+      refreshIcons(); loadCloudResults(currentQuizId); setTimeout(()=>$("#friend-name")?.focus(),50);
     };
     const joinQuiz = raw => {
       const value=String(raw||"").trim(); if(!value){toast("Тест кодын немесе сілтемені енгіз.");return;}
@@ -419,6 +433,34 @@
       if(error){toast("Тестті бұлттан ашу мүмкін болмады.");return null;}
       return data?.quiz||null;
     };
+    const saveCloudResult = async (quizId,name,score,correct,total) => {
+      if(!supabase||!/^[a-z0-9]{7}$/i.test(quizId))return;
+      await supabase.from("dosquiz_results").insert({
+        quiz_id:quizId.toUpperCase(),
+        player_name:name,
+        score,
+        correct,
+        total,
+        created_at:new Date().toISOString()
+      });
+    };
+    const loadCloudResults = async quizId => {
+      if(!supabase||!/^[a-z0-9]{7}$/i.test(quizId))return;
+      const {data,error}=await supabase
+        .from("dosquiz_results")
+        .select("player_name,score,correct,total,created_at")
+        .eq("quiz_id",quizId.toUpperCase())
+        .order("score",{ascending:false})
+        .limit(50);
+      if(error)return;
+      cloudBoards[quizId.toUpperCase()]=(data||[]).map(row=>({
+        name:row.player_name,
+        score:Number(row.score)||0,
+        correct:Number(row.correct)||0,
+        total:Number(row.total)||0,
+        time:new Date(row.created_at).getTime()||0
+      }));
+    };
     const copyText = async input => {
       input.focus(); input.select(); input.setSelectionRange(0,input.value.length);
       try{if(navigator.clipboard&&window.isSecureContext)await navigator.clipboard.writeText(input.value);else if(!document.execCommand("copy"))throw new Error("Көшіру мүмкін болмады");toast("Көшірілді! Досыңа жібере бер 🎉");}
@@ -426,7 +468,8 @@
     };
     const startEditor = template => {
       const t=templates.find(x=>x.id===template)||templates[0];
-      quiz={id:null,creator:account.name,creatorOriginal:account.name,title:personalizeTitle(t.title,account.name),avatar:t.emoji,theme:"violet",questions:JSON.parse(JSON.stringify(t.questions)).map(q=>({...q,text:personalizeQuestion(q.text,account.name)}))};
+      const creatorName=account?.guest?account.name||"Дос":account?.name||"Дос";
+      quiz={id:null,creator:creatorName,creatorOriginal:creatorName,title:personalizeTitle(t.title,creatorName),avatar:t.emoji,theme:"violet",questions:JSON.parse(JSON.stringify(t.questions)).map(q=>({...q,text:personalizeQuestion(q.text,creatorName)}))};
       renderEditor();
     };
     const publish = () => {
@@ -470,8 +513,10 @@
       const button=e.target.closest("[data-action]"); if(!button)return;
       const action=button.dataset.action, i=Number(button.dataset.index), j=Number(button.dataset.option);
       if(action==="home"){modalClose();renderHome();}
+      else if(action==="auth"){renderAuth();}
+      else if(action==="continue-guest"){account={name:"Дос",guest:true};localStorage.removeItem(ACCOUNT_KEY);if(pendingQuiz){const next=pendingQuiz;pendingQuiz=null;renderHome();openFriendModal(next);}else renderHome();}
       else if(action==="templates")renderTemplates();
-      else if(action==="demo"){const demo={id:"demo",creator:account.name,title:personalizeTitle("Мені қаншалықты білесің?",account.name),avatar:"😎",theme:"violet",questions:normalizeQuestions(classic.slice(0,10)).map(q=>({...q,text:personalizeQuestion(q.text,account.name)}))};openFriendModal(demo);}
+      else if(action==="demo"){const creatorName=account?.name||"Дос";const demo={id:"demo",creator:creatorName,title:personalizeTitle("Мені қаншалықты білесің?",creatorName),avatar:"😎",theme:"violet",questions:normalizeQuestions(classic.slice(0,10)).map(q=>({...q,text:personalizeQuestion(q.text,creatorName)}))};openFriendModal(demo);}
       else if(action==="choose-template")startEditor(button.dataset.template);
       else if(action==="theme"){quiz.theme=button.dataset.theme;renderEditor();}
       else if(action==="avatar"){quiz.avatar=button.dataset.avatar;renderEditor();}
@@ -518,7 +563,7 @@
       }
       else if(action==="signout"){
         await supabase.auth.signOut();
-        account=null;currentUser=null;localStorage.removeItem(ACCOUNT_KEY);localStorage.removeItem(STORAGE_KEY);renderAuth();
+        account={name:"Дос",guest:true};currentUser=null;localStorage.removeItem(ACCOUNT_KEY);renderHome();
       }
       else if(action==="close-modal")modalClose();
       else if(action==="start-play"){
@@ -562,12 +607,12 @@
         if(match)openQuizFromHash();else renderHome();
       });
       else{
-        account=null;currentUser=null;
-        if(match)openQuizFromHash();else renderAuth();
+        account={name:"Дос",guest:true};currentUser=null;
+        if(match)openQuizFromHash();else renderHome();
       }
     }).catch(()=>{
-      account=null;currentUser=null;
-      if(match)openQuizFromHash();else renderAuth();
+      account={name:"Дос",guest:true};currentUser=null;
+      if(match)openQuizFromHash();else renderHome();
     });
     supabase.auth.onAuthStateChange((event,session)=>{
       if(event==="SIGNED_IN"&&session){syncSupabaseAccount(session.user);}
