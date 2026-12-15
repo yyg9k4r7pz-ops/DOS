@@ -240,11 +240,18 @@
       currentUser=user;
       if(!user){account=null;currentUser=null;localStorage.removeItem(ACCOUNT_KEY);return;}
       let name=user.user_metadata?.display_name||user.user_metadata?.full_name||user.email?.split("@")[0]||"DosQuiz досы";
-      const {data}=await supabase.from("dosquiz_profiles").select("display_name").eq("id",user.id).maybeSingle();
-      if(data?.display_name)name=data.display_name;
+      let profile=null;
+      const {data}=await supabase.from("dosquiz_profiles").select("display_name,is_admin,banned_at").eq("id",user.id).maybeSingle();
+      profile=data||null;
+      if(profile?.display_name)name=profile.display_name;
       else await supabase.from("dosquiz_profiles").upsert({id:user.id,display_name:name,email:user.email||null});
-      account={name,email:user.email||"",guest:false};
+      account={name,email:user.email||"",guest:false,isAdmin:Boolean(profile?.is_admin),bannedAt:profile?.banned_at||null};
       localStorage.setItem(ACCOUNT_KEY,JSON.stringify(account));
+      if(account.bannedAt){
+        await supabase.auth.signOut();
+        renderBannedModal();
+        return;
+      }
       await loadCloudQuizzes();
       if(view==="auth"){
         if(pendingQuiz){const next=pendingQuiz;pendingQuiz=null;renderHome();openFriendModal(next);}else renderHome();
@@ -262,7 +269,7 @@
     const shell = content => `<main class="mx-auto min-h-screen max-w-7xl px-4 pb-12 sm:px-6 lg:px-8">
       <header class="flex items-center justify-between py-5">
         <button class="flex items-center gap-2.5" data-action="home" aria-label="Басты бетке қайту"><span class="grid h-10 w-10 place-items-center rounded-2xl btn-primary text-xl">✦</span><span class="text-xl font-extrabold tracking-tight">Dos<span class="gradient-text">Quiz</span></span></button>
-        <div class="flex items-center gap-2">${account&&!account.guest?`<button data-action="profile" class="grid h-10 w-10 place-items-center rounded-full border border-white/10 bg-white/[.05] text-slate-300 transition hover:border-[rgba(var(--accent-rgb),.5)] hover:bg-white/[.09]" aria-label="Профильді ашу">${icon("user-round",18)}</button><button data-action="signout" class="grid h-10 w-10 place-items-center rounded-full border border-white/10 text-slate-400 transition hover:bg-rose-500/10 hover:text-rose-300" aria-label="Шығу">${icon("log-out",17)}</button>`:`<button data-action="auth" class="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[.03] px-3 py-2 text-xs text-slate-300 hover:bg-white/[.07]">${icon("user-round",15)} Кіру / Тіркелу</button>`}</div>
+        <div class="flex items-center gap-2">${account&&!account.guest?`${account.isAdmin?`<button data-action="admin" class="inline-flex h-10 items-center gap-2 rounded-full border border-amber-400/20 bg-amber-400/10 px-3 text-xs font-bold text-amber-200" aria-label="Админ панелі">${icon("shield-check",15)} Админ</button>`:""}<button data-action="profile" class="grid h-10 w-10 place-items-center rounded-full border border-white/10 bg-white/[.05] text-slate-300 transition hover:border-[rgba(var(--accent-rgb),.5)] hover:bg-white/[.09]" aria-label="Профильді ашу">${icon("user-round",18)}</button><button data-action="signout" class="grid h-10 w-10 place-items-center rounded-full border border-white/10 text-slate-400 transition hover:bg-rose-500/10 hover:text-rose-300" aria-label="Шығу">${icon("log-out",17)}</button>`:`<button data-action="auth" class="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[.03] px-3 py-2 text-xs text-slate-300 hover:bg-white/[.07]">${icon("user-round",15)} Кіру / Тіркелу</button>`}</div>
       </header>${content}<footer class="mt-16 border-t border-white/[.07] py-6 text-center text-xs text-slate-600">DosQuiz · Достықты қызықпен тексер 💫</footer></main>`;
     const themePicker = selected => `<div class="flex flex-wrap gap-3">${themes.map(t=>`<button class="group flex items-center gap-2 rounded-full border border-white/10 bg-white/[.03] px-3 py-2 text-xs text-slate-300 hover:bg-white/[.07]" data-action="theme" data-theme="${t.id}" aria-pressed="${selected===t.id}"><span class="theme-dot h-4 w-4 rounded-full ${selected===t.id?"active":""}" style="background:${t.swatch}"></span>${t.name}</button>`).join("")}</div>`;
     const renderAuth = () => {
@@ -327,6 +334,37 @@
         <div class="mb-4 mt-10 flex items-end justify-between gap-3"><div><p class="text-xs font-semibold uppercase tracking-[.18em] text-slate-500">Жеке жинағың</p><h2 class="mt-2 text-2xl font-bold">Менің сабақ квиздерім</h2></div><button data-action="lesson-create" class="text-sm font-semibold text-slate-300 hover:text-white">+ Жаңа квиз</button></div>
         ${saved.length?`<div class="grid gap-3 sm:grid-cols-2">${saved.map(item=>`<article class="glass flex items-center gap-4 rounded-2xl p-4"><div class="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-white/[.06] text-2xl">${escapeHTML(item.avatar||"📚")}</div><div class="min-w-0 flex-1"><p class="text-[11px] text-slate-500">${escapeHTML(item.subject||"Сабақ")}</p><h3 class="truncate font-bold">${escapeHTML(item.title)}</h3><p class="mt-1 text-xs text-slate-400">${item.questions.length} сұрақ</p></div><button class="btn-secondary rounded-lg p-2.5" data-action="open-saved" data-id="${escapeHTML(item.id)}" aria-label="Квизті ашу">${icon("arrow-up-right",17)}</button></article>`).join("")}</div>`:`<div class="glass rounded-2xl border-dashed p-7 text-center text-sm text-slate-400">Өзің жасаған сабақ квиздері осында сақталады.</div>`}
         </section>`);
+      refreshIcons();
+    };
+    const renderBannedModal = () => {
+      account={name:"Бұғатталған",guest:true};
+      app.innerHTML=shell(`<section class="fade-in mx-auto max-w-md pt-16"><div class="glass rounded-3xl p-8 text-center"><div class="mx-auto grid h-16 w-16 place-items-center rounded-2xl bg-rose-500/10 text-rose-300">${icon("shield-ban",28)}</div><h1 class="mt-5 text-2xl font-extrabold">Аккаунт бұғатталған</h1><p class="mt-3 text-sm leading-6 text-slate-400">DosQuiz әкімшілігі аккаунтқа кіруден шектеген. Шешімін сұрау үшін әкімшіге хабарлас.</p><button data-action="auth" class="btn-secondary mt-6 rounded-xl px-5 py-3 text-sm font-semibold">Басқа аккаунтпен кіру</button></div></section>`);
+      refreshIcons();
+    };
+    const renderAdmin = async () => {
+      if(!account?.isAdmin){toast("Админ құқықтары жоқ.");renderHome();return;}
+      view="admin"; setTheme("gold");
+      app.innerHTML=shell(`<section class="fade-in mx-auto max-w-6xl pt-8"><button data-action="home" class="mb-6 inline-flex items-center gap-2 text-sm text-slate-400 hover:text-white">${icon("arrow-left",16)} Басты бет</button><div class="mb-7 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between"><div><p class="text-xs font-semibold uppercase tracking-[.2em] text-amber-200/70">Құпия әкімшілік</p><h1 class="mt-2 text-3xl font-extrabold">Админ <span class="gradient-text">панелі</span></h1></div><span class="rounded-full border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-xs font-bold text-amber-200">${escapeHTML(account.name)}</span></div><div id="admin-content" class="grid gap-4"><div class="glass rounded-2xl p-8 text-center text-sm text-slate-400">Деректер жүктелуде...</div></div></section>`);
+      refreshIcons();
+      const [quizRequest,profileRequest,resultRequest]=await Promise.all([
+        supabase.from("dosquiz_quizzes").select("id,user_id,quiz,updated_at").order("updated_at",{ascending:false}).limit(250),
+        supabase.from("dosquiz_profiles").select("id,display_name,email,is_admin,banned_at,updated_at").order("updated_at",{ascending:false}).limit(250),
+        supabase.from("dosquiz_results").select("id,quiz_id,player_name,score,correct,total,created_at").order("created_at",{ascending:false}).limit(250)
+      ]);
+      if(quizRequest.error||profileRequest.error||resultRequest.error){
+        $("#admin-content").innerHTML=`<div class="glass rounded-2xl border border-rose-400/20 p-6 text-sm text-rose-200">Админ деректері жүктелмеді. RLS policy мен Supabase кестелерін тексер.<br><span class="mt-2 block text-xs text-slate-400">${escapeHTML(quizRequest.error?.message||profileRequest.error?.message||resultRequest.error?.message||"")}</span></div>`;
+        return;
+      }
+      const quizzes=quizRequest.data||[],profiles=profileRequest.data||[],results=resultRequest.data||[];
+      const byId=new Map(profiles.map(p=>[p.id,p]));
+      $("#admin-content").innerHTML=`<div class="grid gap-3 sm:grid-cols-3">
+        <div class="glass rounded-2xl p-5"><p class="text-xs text-slate-500">Барлық тесттер</p><p class="mt-2 text-3xl font-extrabold">${quizzes.length}</p></div>
+        <div class="glass rounded-2xl p-5"><p class="text-xs text-slate-500">Пайдаланушылар</p><p class="mt-2 text-3xl font-extrabold">${profiles.length}</p></div>
+        <div class="glass rounded-2xl p-5"><p class="text-xs text-slate-500">Өткен нәтижелер</p><p class="mt-2 text-3xl font-extrabold">${results.length}</p></div>
+      </div>
+      <section class="glass rounded-3xl p-5 sm:p-6"><div class="mb-4 flex items-center justify-between"><h2 class="text-lg font-bold">Пайдаланушылар</h2><span class="text-xs text-slate-500">${profiles.length} профиль</span></div>${profiles.length?`<div class="space-y-2">${profiles.map(p=>`<article class="flex flex-col gap-3 rounded-xl border border-white/[.07] bg-white/[.025] p-4 sm:flex-row sm:items-center"><div class="min-w-0 flex-1"><div class="flex items-center gap-2"><p class="truncate text-sm font-bold">${escapeHTML(p.display_name||"Аты жоқ")}</p>${p.is_admin?`<span class="rounded-full bg-amber-400/10 px-2 py-1 text-[10px] font-bold text-amber-200">АДМИН</span>`:""}${p.banned_at?`<span class="rounded-full bg-rose-400/10 px-2 py-1 text-[10px] font-bold text-rose-300">БҰҒАТТАЛҒАН</span>`:""}</div><p class="mt-1 truncate text-xs text-slate-500">${escapeHTML(p.email||p.id)}</p></div>${p.is_admin?"":`<button data-action="toggle-ban" data-user="${escapeHTML(p.id)}" data-banned="${p.banned_at?"1":"0"}" class="${p.banned_at?"btn-secondary":"border border-rose-400/20 bg-rose-400/10 text-rose-200"} rounded-lg px-3 py-2 text-xs font-bold">${p.banned_at?"Бұғаттан босату":"Бұғаттау"}</button>`}</article>`).join("")}</div>`:`<div class="rounded-xl border border-dashed border-white/10 p-6 text-center text-sm text-slate-500">Профильдер жоқ.</div>`}</section>
+      <section class="glass rounded-3xl p-5 sm:p-6"><div class="mb-4 flex items-center justify-between"><h2 class="text-lg font-bold">Барлық тесттер</h2><span class="text-xs text-slate-500">${quizzes.length} квиз</span></div>${quizzes.length?`<div class="space-y-2">${quizzes.map(row=>{const q=row.quiz||{},owner=byId.get(row.user_id);return `<article class="flex flex-col gap-3 rounded-xl border border-white/[.07] bg-white/[.025] p-4 sm:flex-row sm:items-center"><div class="min-w-0 flex-1"><p class="truncate text-sm font-bold">${escapeHTML(q.title||"Атаусыз тест")}</p><p class="mt-1 text-xs text-slate-500">${q.kind==="lesson"?`Сабақ · ${escapeHTML(q.subject||"Пән жоқ")}`:"Достық тест"} · ${escapeHTML(owner?.display_name||q.creator||"Guest")} · ${(q.questions||[]).length} сұрақ</p><p class="mt-1 truncate text-[10px] text-slate-600">Код: ${escapeHTML(row.id)}</p></div><div class="flex gap-2"><button data-action="delete-quiz" data-id="${escapeHTML(row.id)}" class="rounded-lg border border-rose-400/20 bg-rose-400/10 px-3 py-2 text-xs font-bold text-rose-200">Тестті жою</button></div></article>`;}).join("")}</div>`:`<div class="rounded-xl border border-dashed border-white/10 p-6 text-center text-sm text-slate-500">Жарияланған тест жоқ.</div>`}</section>
+      <section class="glass rounded-3xl p-5 sm:p-6"><div class="mb-4 flex items-center justify-between"><h2 class="text-lg font-bold">Соңғы нәтижелер</h2><span class="text-xs text-slate-500">${results.length} нәтиже</span></div>${results.length?`<div class="space-y-2">${results.slice(0,100).map(r=>`<article class="flex items-center gap-3 rounded-xl border border-white/[.07] bg-white/[.025] p-3"><div class="min-w-0 flex-1"><p class="truncate text-sm font-medium">${escapeHTML(r.player_name)}</p><p class="mt-1 text-xs text-slate-500">${escapeHTML(r.quiz_id)} · ${r.correct}/${r.total}</p></div><span class="text-sm font-bold gradient-text">${r.score}%</span><button data-action="delete-result" data-id="${r.id}" class="rounded-lg p-2 text-slate-500 hover:bg-rose-500/10 hover:text-rose-300" aria-label="Нәтижені жою">${icon("trash-2",15)}</button></article>`).join("")}</div>`:`<div class="rounded-xl border border-dashed border-white/10 p-6 text-center text-sm text-slate-500">Нәтиже жоқ.</div>`}</section>`;
       refreshIcons();
     };
     const renderTemplates = () => {
@@ -557,6 +595,7 @@
       const action=button.dataset.action, i=Number(button.dataset.index), j=Number(button.dataset.option);
       if(action==="home"){modalClose();renderHome();}
       else if(action==="auth"){renderAuth();}
+      else if(action==="admin"){renderAdmin();}
       else if(action==="continue-guest"){account={name:"Дос",guest:true};localStorage.removeItem(ACCOUNT_KEY);if(pendingQuiz){const next=pendingQuiz;pendingQuiz=null;renderHome();openFriendModal(next);}else renderHome();}
       else if(action==="lesson-hub"){modalClose();renderLessonHub();}
       else if(action==="lesson-create")startLessonQuiz();
@@ -588,6 +627,38 @@
       else if(action==="publish")publish();
       else if(action==="edit")renderEditor();
       else if(action==="open-saved"){const saved=getSaved().find(q=>q.id===button.dataset.id);if(saved){quiz=JSON.parse(JSON.stringify(saved));renderShare();}}
+      else if(action==="toggle-ban"){
+        if(!account?.isAdmin){toast("Админ құқықтары жоқ.");return;}
+        const userId=button.dataset.user, banned=button.dataset.banned==="1";
+        showConfirm(banned?"Бұғатты алу":"Пайдаланушыны бұғаттау",banned?"Бұл пайдаланушы қайта кіру мүмкіндігіне ие болады. Жалғастырасың ба?":"Бұл пайдаланушы блокталып, кіруі тоқтайды. Жалғастырасың ба?",async ()=>{
+          const update=banned?{banned_at:null}:{banned_at:new Date().toISOString()};
+          const {error}=await supabase.from("dosquiz_profiles").update(update).eq("id",userId);
+          if(error){toast("Бұғаттау өзгертілмеді: "+error.message);return;}
+          toast(banned?"Бұғат алынды.":"Пайдаланушы бұғатталды.");
+          renderAdmin();
+        });
+      }
+      else if(action==="delete-quiz"){
+        if(!account?.isAdmin){toast("Админ құқықтары жоқ.");return;}
+        const quizId=button.dataset.id;
+        showConfirm("Тестті жою","Бұл тест пен оған байланысты барлық нәтиже өшіріледі. Жалғастырасың ба?",async ()=>{
+          const resultDelete=await supabase.from("dosquiz_results").delete().eq("quiz_id",quizId);
+          const quizDelete=await supabase.from("dosquiz_quizzes").delete().eq("id",quizId);
+          if(resultDelete.error||quizDelete.error){toast("Тест толығымен жойылмады: "+(quizDelete.error?.message||resultDelete.error?.message));return;}
+          toast("Тест және нәтижелері жойылды.");
+          renderAdmin();
+        });
+      }
+      else if(action==="delete-result"){
+        if(!account?.isAdmin){toast("Админ құқықтары жоқ.");return;}
+        const resultId=Number(button.dataset.id);
+        showConfirm("Нәтижені жою","Ойыншы нәтижесі өшіріледі. Жалғастырасың ба?",async ()=>{
+          const {error}=await supabase.from("dosquiz_results").delete().eq("id",resultId);
+          if(error){toast("Нәтиже жойылмады: "+error.message);return;}
+          toast("Нәтиже жойылды.");
+          renderAdmin();
+        });
+      }
       else if(action==="copy"){copyText($("#"+button.dataset.copy));}
       else if(action==="play-owner")openFriendModal(quiz);
       else if(action==="profile"){openProfileModal();}
